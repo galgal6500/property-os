@@ -443,6 +443,8 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
   const [editingWorkLog, setEditingWorkLog] = useState<any>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [selectedServiceCall, setSelectedServiceCall] = useState<any>(null);
+  // עריכת קריאת שירות (מנהלים)
+  const [editCall, setEditCall] = useState<any>(null);
   const [workLogFilter, setWorkLogFilter] = useState("לא טופל");
   // חיפוש ביומני עבודה
   const [wlSearch, setWlSearch] = useState("");
@@ -614,6 +616,15 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
     setWorkLogForm(emptyWorkLog());
     setShowForm(false); await load(); setSaving(false);
   }
+  async function saveEditedCall() {
+    if (!editCall?.issue?.trim()) { notify("חסר נושא לקריאה", "error"); return; }
+    const patch = { client_name: editCall.client_name || null, issue: editCall.issue.trim(), urgency: editCall.urgency, assigned_to: editCall.assigned_to || null, location: editCall.location || null, contact_name: editCall.contact_name || null, contact_phone: editCall.contact_phone || null, description: editCall.description || null };
+    setSaving(true);
+    const ok = check(await supabase.from("ngs_service_calls").update(patch).eq("id", editCall.id), "הקריאה עודכנה");
+    setSaving(false);
+    if (!ok) return;
+    setSelectedServiceCall({ ...selectedServiceCall, ...patch }); setEditCall(null); await load();
+  }
   async function updateServiceCallStatus(id: string, status: string, completedBy?: string) {
     const updateData: any = { status };
     if (status === "הושלם" && completedBy) updateData.completed_by = completedBy;
@@ -744,8 +755,26 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
                 <h3 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>{selectedServiceCall.issue}</h3>
                 <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>{selectedServiceCall.client_name || "-"}</div>
               </div>
-              <button onClick={() => setSelectedServiceCall(null)} style={{ background: "none", border: "none", fontSize: 24, cursor: "pointer", color: "var(--muted)" }}>×</button>
+              <button onClick={() => { setSelectedServiceCall(null); setEditCall(null); }} style={{ background: "none", border: "none", fontSize: 24, cursor: "pointer", color: "var(--muted)" }}>×</button>
             </div>
+            {editCall ? (
+              <div style={{ padding: "20px 24px", display: "grid", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
+                  <div className="field"><label>לקוח</label><select className="input" value={editCall.client_name || ""} onChange={e => setEditCall({ ...editCall, client_name: e.target.value })}><option value="">בחר לקוח</option>{clients.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}{editCall.client_name && !clients.some(c => c.name === editCall.client_name) && <option value={editCall.client_name}>{editCall.client_name}</option>}</select></div>
+                  <div className="field"><label>נושא *</label><input className="input" value={editCall.issue || ""} onChange={e => setEditCall({ ...editCall, issue: e.target.value })} /></div>
+                  <div className="field"><label>דחיפות</label><select className="input" value={editCall.urgency || "בינונית"} onChange={e => setEditCall({ ...editCall, urgency: e.target.value })}><option>נמוכה</option><option>בינונית</option><option>גבוהה</option><option>דחוף מאוד</option></select></div>
+                  <div className="field"><label>אחראי</label><select className="input" value={editCall.assigned_to || ""} onChange={e => setEditCall({ ...editCall, assigned_to: e.target.value })}><option value="">בחר עובד</option>{employees.map(e => <option key={e.id} value={e.name}>{e.name}</option>)}{editCall.assigned_to && !employees.some(e => e.name === editCall.assigned_to) && <option value={editCall.assigned_to}>{editCall.assigned_to}</option>}</select></div>
+                  <div className="field"><label>מיקום</label><input className="input" value={editCall.location || ""} onChange={e => setEditCall({ ...editCall, location: e.target.value })} placeholder="כתובת / אתר..." /></div>
+                  <div className="field"><label>איש קשר</label><input className="input" value={editCall.contact_name || ""} onChange={e => setEditCall({ ...editCall, contact_name: e.target.value })} /></div>
+                  <div className="field"><label>טלפון איש קשר</label><input className="input" type="tel" value={editCall.contact_phone || ""} onChange={e => setEditCall({ ...editCall, contact_phone: e.target.value })} /></div>
+                </div>
+                <div className="field"><label>תיאור</label><textarea className="input" value={editCall.description || ""} onChange={e => setEditCall({ ...editCall, description: e.target.value })} style={{ minHeight: 90, resize: "vertical" }} /></div>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button className="btn btn-primary" style={{ flex: 1 }} disabled={saving} onClick={saveEditedCall}>{saving ? "שומר..." : "שמור שינויים"}</button>
+                  <button className="btn btn-outline" onClick={() => setEditCall(null)}>ביטול</button>
+                </div>
+              </div>
+            ) : (
             <div style={{ padding: "20px 24px", display: "grid", gap: 14 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
                 <div style={{ background: "var(--surface-2)", borderRadius: 12, padding: 14 }}>
@@ -805,9 +834,11 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
                     <option>חדשה</option><option>בטיפול</option><option>הושלם</option>
                   </select>
                 )}
+                {!isWorker && <button className="btn btn-outline" onClick={() => setEditCall({ ...selectedServiceCall, description: selectedServiceCall.description || selectedServiceCall.notes || "" })}>ערוך</button>}
                 <button className="btn btn-outline" onClick={() => setSelectedServiceCall(null)}>סגור</button>
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
