@@ -237,7 +237,10 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
     <div style={{ marginTop: 18, borderTop: "2px solid var(--line)", paddingTop: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
         <div style={{ fontWeight: 800, fontSize: 16 }}>תמחור לפי מחירון{lines.length > 0 && <span style={{ fontWeight: 400, color: "var(--muted)", fontSize: 13 }}> · {lines.length} סעיפים</span>}</div>
-        {canPrice && <button type="button" className="btn btn-primary" style={{ minHeight: 44, paddingInline: 20 }} onClick={() => setOpen(true)}>{lines.length ? "עריכת תמחור" : "תמחר יומן"}</button>}
+        <div style={{ display: "flex", gap: 8 }}>
+          {canPrice && <button type="button" className={`btn ${lines.length ? "btn-outline" : "btn-primary"}`} style={{ minHeight: 44, paddingInline: 20 }} onClick={() => setOpen(true)}>{lines.length ? "עריכת תמחור" : "תמחר יומן"}</button>}
+          {lines.length > 0 && <button type="button" className="btn btn-primary" style={{ minHeight: 44, paddingInline: 20 }} onClick={() => dirty ? notify("יש שינויים שלא נשמרו. היכנס לעריכת תמחור ושמור לפני ההדפסה", "error") : printWorkLog(supabase, workLog, String(title || "").replace("#", ""))}>הדפסה</button>}
+        </div>
       </div>
       {lines.length > 0 && (
         <div style={{ display: "grid", gap: 4, fontSize: 13, marginBottom: 10 }}>
