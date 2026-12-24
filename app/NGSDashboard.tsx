@@ -27,6 +27,8 @@ function badgeClass(value: string) {
 }
 
 // צבעי סטטוס חיוב ליומן
+// יומן מטופל = תומחר או יצאה פרפורמה
+const isLogHandled = (w: any) => w.performa === PRICED_STATUS || w.performa === "יצאה פרפורמה";
 function perfStyle(p?: string) {
   if (p === "יצאה פרפורמה") return { bg: "var(--tint-green)", fg: "var(--green)", label: "יצאה פרפורמה" };
   if (p === "מתומחר") return { bg: "var(--tint-blue)", fg: "var(--blue-ink)", label: "מתומחר" };
@@ -721,10 +723,11 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
 
   // חיפוש וסינון יומני עבודה
   const wlHasFilters = !!(wlSearch.trim() || wlClient || wlDateFrom || wlDateTo);
+  const openWorkLogs = workLogs.filter(w => !isLogHandled(w)).length;
   const filteredWorkLogs = workLogs.filter(w => {
     // סטטוס פרפורמה: רק למנהל
     if (!isWorker) {
-      if (workLogFilter === "לא טופל" && (w.performa === "יצאה פרפורמה" || w.performa === PRICED_STATUS)) return false;
+      if (workLogFilter === "לא טופל" && isLogHandled(w)) return false;
       if (workLogFilter === PRICED_STATUS && w.performa !== PRICED_STATUS) return false;
       if (workLogFilter === "יצאה פרפורמה" && w.performa !== "יצאה פרפורמה") return false;
     }
@@ -954,7 +957,7 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
             <div style={{ textAlign: "center" }}><div style={{ fontSize: 24, fontWeight: 900, color: "#fff" }}>{employees.filter(e => e.status === "פעיל").length}</div><div style={{ fontSize: 12, color: "#DBEAFE" }}>עובדים</div></div>
             <div style={{ textAlign: "center" }}><div style={{ fontSize: 24, fontWeight: 900, color: "#fff" }}>{vehicles.length}</div><div style={{ fontSize: 12, color: "#DBEAFE" }}>רכבים</div></div>
             <div style={{ textAlign: "center" }}><div style={{ fontSize: 24, fontWeight: 900, color: openServiceCalls.length > 0 ? "#FECACA" : "#BBF7D0" }}>{openServiceCalls.length}</div><div style={{ fontSize: 12, color: "#DBEAFE" }}>קריאות פתוחות</div></div>
-            <div style={{ textAlign: "center" }}><div style={{ fontSize: 24, fontWeight: 900, color: workLogs.filter(w => w.performa !== "יצאה פרפורמה").length > 0 ? "#FDE68A" : "#BBF7D0" }}>{workLogs.filter(w => w.performa !== "יצאה פרפורמה").length}</div><div style={{ fontSize: 12, color: "#DBEAFE" }}>יומנים לא מטופלים</div></div>
+            <div style={{ textAlign: "center" }}><div style={{ fontSize: 24, fontWeight: 900, color: openWorkLogs > 0 ? "#FDE68A" : "#BBF7D0" }}>{openWorkLogs}</div><div style={{ fontSize: 12, color: "#DBEAFE" }}>יומנים לא מטופלים</div></div>
           </div>
         </div>
       </div>
@@ -992,7 +995,7 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
             {/* יומני עבודה */}
             <button className="ov-card" onClick={() => setTab("worklogs")} style={{ background: "var(--card)", border: "2px solid var(--line)", borderRadius: 18, padding: "20px 16px", cursor: "pointer", textAlign: "center", fontFamily: "inherit" }}>
               <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}><IconChip name="worklogs" size={52} /></div>
-              <div style={{ fontSize: 32, fontWeight: 900, color: "var(--text)" }}>{workLogs.filter(w => w.performa !== "יצאה פרפורמה").length}</div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "var(--text)" }}>{openWorkLogs}</div>
               <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text-3)", marginTop: 4 }}>יומני עבודה</div>
               <div style={{ fontSize: 12, color: "var(--muted-2)", marginTop: 2 }}>לא טופלו</div>
             </button>
