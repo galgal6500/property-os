@@ -27,6 +27,8 @@ const defaultHeader = (w: any) => {
   const branch = String(w.branch || "").trim();
   return [branch && (branch.startsWith("סניף") ? branch : `סניף: ${branch}`), w.date && `תאריך ביצוע: ${new Date(w.date).toLocaleDateString("he-IL")}`].filter(Boolean).join(" · ");
 };
+// מרקר צהוב בהדפסות (exact – כדי שהצבע יודפס גם בלי "גרפיקת רקע")
+export const MARK_CSS = `.mk,.mk td{background:#fff176!important;font-weight:bold;-webkit-print-color-adjust:exact;print-color-adjust:exact}span.mk{unicode-bidi:isolate;padding:1px 6px;border-radius:3px}`;
 let keySeq = 0;
 const newKey = () => `l${Date.now()}_${keySeq++}`;
 
@@ -352,9 +354,10 @@ export async function printWorkLog(supabase: any, w: any, serial: string) {
   let h = `<html dir="rtl"><head><meta charset="utf-8"><title>יומן עבודה #${serial}</title><style>
     body{font-family:Arial,sans-serif;padding:28px;direction:rtl;color:#111}h2{font-size:22px;margin:0 0 6px}h3{font-size:16px;margin:22px 0 6px}
     table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:right;vertical-align:top}
-    th{background:#f1f5f9}.num{white-space:nowrap;text-align:left}.tot td{font-weight:bold;background:#f8fafc}@media print{button{display:none}}</style></head><body>`;
+    th{background:#f1f5f9}.num{white-space:nowrap;text-align:left}.tot td{font-weight:bold;background:#f8fafc}${MARK_CSS}@media print{button{display:none}}</style></head><body>`;
   h += `<h2>יומן עבודה #${serial}</h2>`;
-  h += `<div>תאריך: ${esc(date)} | לקוח: ${esc(w.project_name || "-")} | סניף: ${esc(w.branch || "-")}</div>`;
+  const mk = (t: string) => priced.length ? `<span class="mk">${t}</span>` : t;
+  h += `<div style="line-height:1.8">${mk(`תאריך: ${esc(date)}`)} | ${mk(`לקוח: ${esc(w.project_name || "-")}`)} | ${mk(`סניף: ${esc(w.branch || "-")}`)}</div>`;
   h += `<div>עובדים: ${esc(workers || "-")} | שעות: ${esc(w.hours || "-")} | ממלא: ${esc(w.filled_by || "-")}</div>`;
   h += `<h3>פירוט עבודה (מהשטח)</h3><table><thead><tr><th style="width:30px">#</th><th>פירוט</th></tr></thead><tbody>`;
   lines.forEach((l, i) => { h += `<tr><td>${i + 1}</td><td>${esc(l)}</td></tr>`; });
@@ -363,7 +366,7 @@ export async function printWorkLog(supabase: any, w: any, serial: string) {
   if (priced.length) {
     const sub = r2(priced.reduce((s, l) => s + lineTotal({ qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) }), 0));
     h += `<h3>סעיפים לחיוב${listName ? ` – ${esc(listName)}` : ""}</h3><table><thead><tr><th>#</th><th>סעיף</th><th>תיאור</th><th>יח׳</th><th>כמות</th><th>מחיר יח׳</th><th>סה״כ</th></tr></thead><tbody>`;
-    if (head) h += `<tr class="tot"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
+    if (head) h += `<tr class="mk"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
     priced.forEach((l, i) => {
       const L = { qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) };
       h += `<tr><td>${i + 1}</td><td class="num">${esc(l.code)}</td><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="num">${L.qty}</td><td class="num">${money(unitFinal(L))}</td><td class="num">${money(lineTotal(L))}</td></tr>`;

@@ -2,7 +2,7 @@
 // לחיוב: יומנים שתומחרו, מקובצים לפי לקוח – הדפסה מרוכזת למזכירה וסימון "יצאה פרפורמה"
 import { useEffect, useMemo, useState } from "react";
 import { check, notify } from "./ngs-ui";
-import { PRICED_STATUS, VAT_PCT, lineTotal, unitFinal, money, r2, esc, isHeaderLine } from "./ngs-pricing";
+import { PRICED_STATUS, VAT_PCT, lineTotal, unitFinal, money, r2, esc, isHeaderLine, MARK_CSS } from "./ngs-pricing";
 
 const ISSUED = "יצאה פרפורמה";
 type Line = { work_log_id: string; code: string | null; description: string; unit: string | null; qty: number; base_price: number; line_pct: number; sort_order: number };
@@ -133,10 +133,10 @@ function buildPrint(logs: any[], lines: Record<string, Line[]>, formatSerial: (n
     table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}td,th{border:1px solid #ccc;padding:5px 7px;text-align:right;vertical-align:top}th{background:#f1f5f9}
     .num{white-space:nowrap;text-align:left;direction:ltr}.tot td{font-weight:bold;background:#f8fafc}.log{page-break-inside:avoid;margin-top:14px;border-top:2px solid #1e3a8a;padding-top:8px}
     .client{page-break-before:always}.client:first-of-type{page-break-before:auto}.bar{text-align:center;margin-bottom:12px}.bar button{font-size:16px;padding:10px 22px;border-radius:10px;border:none;background:#1e3a8a;color:#fff}
-    @media print{.bar{display:none}body{padding:0}}</style></head><body><div class="bar"><button onclick="window.print()">הדפסה / שמירה כ-PDF</button></div>`;
+    ${MARK_CSS}@media print{.bar{display:none}body{padding:0}}</style></head><body><div class="bar"><button onclick="window.print()">הדפסה / שמירה כ-PDF</button></div>`;
   for (const [name, ws] of Object.entries(byClient)) {
     const sub = r2(ws.reduce((s, w) => s + tot(w.id), 0));
-    h += `<section class="client"><h2>${esc(name)}</h2><div class="muted">${ws.length} יומנים · הופק ${new Date().toLocaleDateString("he-IL")}</div>`;
+    h += `<section class="client"><h2><span class="mk">${esc(name)}</span></h2><div class="muted">${ws.length} יומנים · הופק ${new Date().toLocaleDateString("he-IL")}</div>`;
     h += `<table><thead><tr><th>יומן</th><th>תאריך</th><th>סניף / אתר</th><th>סה״כ לפני מע״מ</th></tr></thead><tbody>`;
     ws.forEach(w => { h += `<tr><td>#${formatSerial(w.serial_number)}</td><td>${fmtDate(w.date)}</td><td>${esc(w.branch || "-")}</td><td class="num">${money(tot(w.id))}</td></tr>`; });
     h += `<tr class="tot"><td colspan="3">סה״כ לפני מע״מ</td><td class="num">${money(sub)}</td></tr><tr><td colspan="3">מע״מ ${VAT_PCT}%</td><td class="num">${money(r2(sub * VAT_PCT / 100))}</td></tr><tr class="tot"><td colspan="3">סה״כ כולל מע״מ</td><td class="num">${money(r2(sub * (1 + VAT_PCT / 100)))}</td></tr></tbody></table>`;
@@ -144,10 +144,10 @@ function buildPrint(logs: any[], lines: Record<string, Line[]>, formatSerial: (n
       const head = (lines[w.id] || []).find(isHeaderLine)?.description || "";
       const ls = (lines[w.id] || []).filter(l => !isHeaderLine(l));
       const work = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => w[`line${n}`]).filter(Boolean);
-      h += `<div class="log"><h3>יומן #${formatSerial(w.serial_number)} · ${fmtDate(w.date)} · ${esc(w.branch || "-")}</h3>`;
+      h += `<div class="log"><h3>יומן #${formatSerial(w.serial_number)} · <span class="mk">${fmtDate(w.date)}</span> · <span class="mk">${esc(w.branch || "-")}</span></h3>`;
       if (work.length) h += `<div class="muted">פירוט מהשטח: ${work.map(esc).join(" | ")}</div>`;
       h += `<table><thead><tr><th>#</th><th>סעיף</th><th>תיאור</th><th>יח׳</th><th>כמות</th><th>מחיר יח׳</th><th>סה״כ</th></tr></thead><tbody>`;
-      if (head) h += `<tr class="tot"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
+      if (head) h += `<tr class="mk"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
       ls.forEach((l, i) => { const L = num(l); h += `<tr><td>${i + 1}</td><td class="num">${esc(l.code)}</td><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="num">${L.qty}</td><td class="num">${money(unitFinal(L))}</td><td class="num">${money(lineTotal(L))}</td></tr>`; });
       h += `<tr class="tot"><td colspan="6">סה״כ יומן לפני מע״מ</td><td class="num">${money(tot(w.id))}</td></tr></tbody></table></div>`;
     });
