@@ -19,6 +19,14 @@ export const unitFinal = (l: { base_price: number; line_pct: number }) => r2(Num
 export const lineTotal = (l: { qty: number; base_price: number; line_pct: number }) => r2(unitFinal(l) * (Number(l.qty) || 0));
 export const money = (n: number) => "₪" + n.toLocaleString("he-IL", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const esc = (s: any) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+// שורת כותרת ביומן: מלל חופשי בלבד (סניף, תאריך ביצוע), בלי סעיף ובלי מחיר. נשמרת כשורה ראשונה.
+export const isHeaderLine = (l: any) => !l.price_item_id && !l.code && !l.unit && Number(l.qty) === 0 && Number(l.base_price) === 0;
+// סעיפי שעות עבודה של בעלי מקצוע (פרק 99.02): המלל ניתן לעריכה, המחיר מהמחירון
+const isLaborLine = (l: { code: string | null }) => !!l.code && l.code.startsWith("99.02.");
+const defaultHeader = (w: any) => {
+  const branch = String(w.branch || "").trim();
+  return [branch && (branch.startsWith("סניף") ? branch : `סניף: ${branch}`), w.date && `תאריך ביצוע: ${new Date(w.date).toLocaleDateString("he-IL")}`].filter(Boolean).join(" · ");
+};
 let keySeq = 0;
 const newKey = () => `l${Date.now()}_${keySeq++}`;
 
@@ -73,7 +81,7 @@ function ItemSearch({ items, onPick, autoFocus, inputRef }: { items: PriceItem[]
 }
 
 // ---- עורך שורות מהמחירון (משותף ליומנים ולהצעות מחיר) ----
-export function PricedLinesEditor({ lines, setLines, items }: { lines: PricedLine[]; setLines: (fn: (ls: PricedLine[]) => PricedLine[]) => void; items: PriceItem[] }) {
+export function PricedLinesEditor({ lines, setLines, items, freeLabor }: { freeLabor?: boolean; lines: PricedLine[]; setLines: (fn: (ls: PricedLine[]) => PricedLine[]) => void; items: PriceItem[] }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [searchKey, setSearchKey] = useState(0);
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -90,10 +98,14 @@ export function PricedLinesEditor({ lines, setLines, items }: { lines: PricedLin
             {lines.map((l, idx) => (
               <div key={l.key} className="ngs-pz-line">
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                  <button type="button" onClick={() => setExpanded(e => ({ ...e, [l.key]: !e[l.key] }))} style={{ all: "unset", cursor: "pointer", fontSize: 13, lineHeight: 1.35, flex: 1 }}>
+                  {freeLabor && isLaborLine(l) ? (
+                    <label style={{ display: "grid", gap: 4, flex: 1, minWidth: 0, fontSize: 13, color: "var(--muted)" }}>{idx + 1}. {l.code} · מלל חופשי
+                      <textarea className="input" rows={2} value={l.description} placeholder="מה בוצע" onChange={e => edit(l.key, { description: e.target.value })} style={{ height: "auto", lineHeight: 1.4, resize: "vertical", color: "var(--text)" }} />
+                    </label>
+                  ) : <button type="button" onClick={() => setExpanded(e => ({ ...e, [l.key]: !e[l.key] }))} style={{ all: "unset", cursor: "pointer", fontSize: 13, lineHeight: 1.35, flex: 1 }}>
                     <span style={{ color: "var(--muted)" }}>{idx + 1}. {l.code} · </span>
                     <span className={expanded[l.key] ? "" : "ngs-clamp2"}>{l.description}</span>
-                  </button>
+                  </button>}
                   <button type="button" aria-label="הסר שורה" onClick={() => { setLines(ls => ls.filter(x => x.key !== l.key)); }} style={{ border: "none", background: "none", color: "var(--red)", fontSize: 22, cursor: "pointer", lineHeight: 1, padding: "0 4px" }}>×</button>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginTop: 6 }}>
@@ -114,7 +126,7 @@ export function PricedLinesEditor({ lines, setLines, items }: { lines: PricedLin
             {/* שורת חיפוש פתוחה תמיד */}
             <div className="ngs-pz-line" style={{ borderStyle: "dashed", background: "var(--card)" }}>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>סעיף {lines.length + 1} · הקלד לחיפוש, Enter בוחר את הראשון</div>
-              <ItemSearch key={searchKey} items={items} onPick={addItem} autoFocus={lines.length === 0} inputRef={searchRef} />
+              <ItemSearch key={searchKey} items={items} onPick={addItem} autoFocus={lines.length === 0 && !freeLabor} inputRef={searchRef} />
             </div>
     </>
   );
@@ -127,6 +139,8 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
   const [data, setData] = useState<{ lists: PriceList[]; items: PriceItem[] } | null>(null);
   const [listId, setListId] = useState<string>(workLog.price_list_id || "");
   const [lines, setLines] = useState<PricedLine[]>([]);
+  const [header, setHeader] = useState("");
+  const [savedHeader, setSavedHeader] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -143,7 +157,10 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
       if (!alive) return;
       setData(d);
       if (!listId && d.lists.length) setListId(d.lists[0].id);
-      setLines((res.data || []).map((l: any) => ({ key: l.id, price_item_id: l.price_item_id, code: l.code, description: l.description, unit: l.unit, qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) })));
+      const rows: any[] = res.data || [];
+      const head = rows.find(isHeaderLine)?.description || "";
+      setSavedHeader(head); setHeader(head || defaultHeader(workLog));
+      setLines(rows.filter(l => !isHeaderLine(l)).map((l: any) => ({ key: l.id, price_item_id: l.price_item_id, code: l.code, description: l.description, unit: l.unit, qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) })));
       setLoaded(true);
     })();
     return () => { alive = false; };
@@ -162,19 +179,24 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
   }
 
   async function doSave(finish: boolean): Promise<boolean> {
+    const head = header.trim();
+    // סעיף שהמלל שלו נמחק חוזר לנוסח המחירון
+    const clean = lines.map(l => ({ ...l, description: l.description.trim() || data?.items.find(i => i.id === l.price_item_id)?.description || l.code || "" }));
+    const rows = [
+      ...(head ? [{ price_item_id: null, code: null, description: head, unit: null, qty: 0, base_price: 0, line_pct: 0 }] : []),
+      ...clean.map(l => ({ price_item_id: l.price_item_id, code: l.code, description: l.description, unit: l.unit, qty: Number(l.qty) || 0, base_price: Number(l.base_price) || 0, line_pct: Number(l.line_pct) || 0 })),
+    ];
     const del = await supabase.from("ngs_work_log_lines").delete().eq("work_log_id", workLog.id);
     if (!check(del)) { setSaving(false); return false; }
-    if (lines.length) {
-      const ins = await supabase.from("ngs_work_log_lines").insert(lines.map((l, idx) => ({
-        work_log_id: workLog.id, price_item_id: l.price_item_id, code: l.code, description: l.description, unit: l.unit,
-        qty: Number(l.qty) || 0, base_price: Number(l.base_price) || 0, line_pct: Number(l.line_pct) || 0, sort_order: idx,
-      })));
+    if (rows.length) {
+      const ins = await supabase.from("ngs_work_log_lines").insert(rows.map((l, idx) => ({ work_log_id: workLog.id, ...l, sort_order: idx })));
       if (!check(ins)) { setSaving(false); return false; }
     }
     const patch: any = { price_list_id: listId || null };
     if (finish) { patch.performa = PRICED_STATUS; patch.priced_at = new Date().toISOString(); patch.priced_by = userName; }
     const up = await supabase.from("ngs_work_logs").update(patch).eq("id", workLog.id);
     if (!check(up, finish ? "היומן תומחר" : "התמחור נשמר")) { setSaving(false); return false; }
+    setLines(clean); setSavedHeader(head); setHeader(head);
     onChanged(patch); setDirty(false); setSaving(false); return true;
   }
 
@@ -217,6 +239,7 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
       </div>
       {lines.length > 0 && (
         <div style={{ display: "grid", gap: 4, fontSize: 13, marginBottom: 10 }}>
+          {savedHeader && <div style={{ padding: "6px 10px", fontWeight: 700, whiteSpace: "pre-wrap" }}>{savedHeader}</div>}
           {lines.map((l, idx) => (
             <div key={l.key} style={{ display: "flex", flexWrap: "wrap", gap: "2px 8px", justifyContent: "space-between", padding: "6px 10px", background: "var(--surface-2)", borderRadius: 8, minWidth: 0 }}>
               <span className="ngs-clamp2" style={{ flex: "1 1 220px", minWidth: 0, lineHeight: 1.35 }}>{idx + 1}. {l.code && <b dir="ltr" style={{ color: "var(--blue-ink, var(--muted))" }}>{l.code}</b>}{l.code ? " · " : ""}{l.description}</span>
@@ -264,7 +287,10 @@ export function WorkLogPricing({ supabase, workLog, canPrice, userName, title, o
           {/* סעיפים מהמחירון */}
           <section className="ngs-pz-items">
             {data && data.lists.length === 0 && <div style={{ color: "var(--red)", fontSize: 13 }}>אין עדיין מחירון במערכת.</div>}
-            <PricedLinesEditor lines={lines} setLines={setLinesDirty} items={listItems} />
+            <label className="ngs-pz-line" style={{ display: "grid", gap: 4, fontSize: 12, color: "var(--muted)" }}>שורה ראשונה · מלל חופשי (סניף, תאריך ביצוע)
+              <textarea className="input" rows={2} value={header} onChange={e => { setHeader(e.target.value); setDirty(true); }} placeholder="למשל: סניף הרצליה · בוצע בתאריך 24.12.2026" style={{ height: "auto", lineHeight: 1.4, resize: "vertical", color: "var(--text)", fontWeight: 700 }} />
+            </label>
+            <PricedLinesEditor freeLabor lines={lines} setLines={setLinesDirty} items={listItems} />
           </section>
         </div>
 
@@ -312,7 +338,9 @@ export async function printWorkLog(supabase: any, w: any, serial: string) {
   if (!win) return notify("הדפדפן חסם את חלון ההדפסה", "error");
   win.document.write(`<html dir="rtl"><head><title>טוען...</title></head><body style="font-family:Arial">טוען...</body></html>`);
   const res = await supabase.from("ngs_work_log_lines").select("*").eq("work_log_id", w.id).order("sort_order");
-  const priced: any[] = res.error ? [] : (res.data || []);
+  const all: any[] = res.error ? [] : (res.data || []);
+  const head = all.find(isHeaderLine)?.description || "";
+  const priced = all.filter(l => !isHeaderLine(l));
   let listName = "";
   if (priced.length && w.price_list_id) {
     const l = await supabase.from("ngs_price_lists").select("name").eq("id", w.price_list_id).single();
@@ -335,6 +363,7 @@ export async function printWorkLog(supabase: any, w: any, serial: string) {
   if (priced.length) {
     const sub = r2(priced.reduce((s, l) => s + lineTotal({ qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) }), 0));
     h += `<h3>סעיפים לחיוב${listName ? ` – ${esc(listName)}` : ""}</h3><table><thead><tr><th>#</th><th>סעיף</th><th>תיאור</th><th>יח׳</th><th>כמות</th><th>מחיר יח׳</th><th>סה״כ</th></tr></thead><tbody>`;
+    if (head) h += `<tr class="tot"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
     priced.forEach((l, i) => {
       const L = { qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) };
       h += `<tr><td>${i + 1}</td><td class="num">${esc(l.code)}</td><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="num">${L.qty}</td><td class="num">${money(unitFinal(L))}</td><td class="num">${money(lineTotal(L))}</td></tr>`;

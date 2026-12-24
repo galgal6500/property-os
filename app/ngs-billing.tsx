@@ -2,7 +2,7 @@
 // לחיוב: יומנים שתומחרו, מקובצים לפי לקוח – הדפסה מרוכזת למזכירה וסימון "יצאה פרפורמה"
 import { useEffect, useMemo, useState } from "react";
 import { check, notify } from "./ngs-ui";
-import { PRICED_STATUS, VAT_PCT, lineTotal, unitFinal, money, r2, esc } from "./ngs-pricing";
+import { PRICED_STATUS, VAT_PCT, lineTotal, unitFinal, money, r2, esc, isHeaderLine } from "./ngs-pricing";
 
 const ISSUED = "יצאה פרפורמה";
 type Line = { work_log_id: string; code: string | null; description: string; unit: string | null; qty: number; base_price: number; line_pct: number; sort_order: number };
@@ -103,7 +103,7 @@ export function BillingTab({ supabase, workLogs, onChanged, formatSerial }: {
                   <input type="checkbox" checked={!!sel[w.id]} onChange={e => setSel(s => ({ ...s, [w.id]: e.target.checked }))} style={{ width: 20, height: 20 }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <b>#{formatSerial(w.serial_number)}</b> · {fmtDate(w.date)}
-                    <span style={{ display: "block", fontSize: 12, color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.branch || "-"} · {(lines[w.id] || []).length} סעיפים</span>
+                    <span style={{ display: "block", fontSize: 12, color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.branch || "-"} · {(lines[w.id] || []).filter(l => !isHeaderLine(l)).length} סעיפים</span>
                   </span>
                   <span style={{ whiteSpace: "nowrap", fontWeight: 700 }}>{money(logTotal(w.id))}</span>
                 </label>
@@ -141,11 +141,13 @@ function buildPrint(logs: any[], lines: Record<string, Line[]>, formatSerial: (n
     ws.forEach(w => { h += `<tr><td>#${formatSerial(w.serial_number)}</td><td>${fmtDate(w.date)}</td><td>${esc(w.branch || "-")}</td><td class="num">${money(tot(w.id))}</td></tr>`; });
     h += `<tr class="tot"><td colspan="3">סה״כ לפני מע״מ</td><td class="num">${money(sub)}</td></tr><tr><td colspan="3">מע״מ ${VAT_PCT}%</td><td class="num">${money(r2(sub * VAT_PCT / 100))}</td></tr><tr class="tot"><td colspan="3">סה״כ כולל מע״מ</td><td class="num">${money(r2(sub * (1 + VAT_PCT / 100)))}</td></tr></tbody></table>`;
     ws.forEach(w => {
-      const ls = lines[w.id] || [];
+      const head = (lines[w.id] || []).find(isHeaderLine)?.description || "";
+      const ls = (lines[w.id] || []).filter(l => !isHeaderLine(l));
       const work = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => w[`line${n}`]).filter(Boolean);
       h += `<div class="log"><h3>יומן #${formatSerial(w.serial_number)} · ${fmtDate(w.date)} · ${esc(w.branch || "-")}</h3>`;
       if (work.length) h += `<div class="muted">פירוט מהשטח: ${work.map(esc).join(" | ")}</div>`;
       h += `<table><thead><tr><th>#</th><th>סעיף</th><th>תיאור</th><th>יח׳</th><th>כמות</th><th>מחיר יח׳</th><th>סה״כ</th></tr></thead><tbody>`;
+      if (head) h += `<tr class="tot"><td colspan="7" style="white-space:pre-wrap">${esc(head)}</td></tr>`;
       ls.forEach((l, i) => { const L = num(l); h += `<tr><td>${i + 1}</td><td class="num">${esc(l.code)}</td><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="num">${L.qty}</td><td class="num">${money(unitFinal(L))}</td><td class="num">${money(lineTotal(L))}</td></tr>`; });
       h += `<tr class="tot"><td colspan="6">סה״כ יומן לפני מע״מ</td><td class="num">${money(tot(w.id))}</td></tr></tbody></table></div>`;
     });
