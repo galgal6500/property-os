@@ -492,7 +492,7 @@ function NGSDashboard({ userProfile, userRole }: { userProfile?: any; userRole?:
       supabase.from("ngs_clients").select("*").order("name"),
       supabase.from("ngs_projects").select("*").order("created_at", { ascending: false }),
       supabase.from("ngs_service_calls").select("*").order("created_at", { ascending: false }),
-      supabase.from("ngs_work_logs").select("*").order("date", { ascending: false }),
+      supabase.from("ngs_work_logs").select("*").order("serial_number", { ascending: false }),
       supabase.from("ngs_tasks").select("*").order("created_at", { ascending: false }),
       supabase.from("ngs_inventory").select("*").order("created_at", { ascending: false }),
       supabase.from("ngs_hour_agreements").select("*").order("created_at", { ascending: true }),
