@@ -25,6 +25,8 @@ export const isHeaderLine = (l: any) => !l.price_item_id && !l.code && !l.unit &
 const isLaborLine = (l: { code: string | null }) => !!l.code && l.code.startsWith("99.02.");
 // סעיף "כללי" (99.09.002): מלל פתוח וגם מחיר פתוח, קומפלט – בלי כמות
 const isOpenLine = (l: { code: string | null }) => l.code === "99.09.002";
+// שורה חופשית בהצעת מחיר: לא מהמחירון, הכול ניתן לעריכה
+export const isFreeLine = (l: { price_item_id: string | null; code: string | null }) => !l.price_item_id && !l.code;
 const defaultHeader = (w: any) => {
   const branch = String(w.branch || "").trim();
   return [branch && (branch.startsWith("סניף") ? branch : `סניף: ${branch}`), w.date && `תאריך ביצוע: ${new Date(w.date).toLocaleDateString("he-IL")}`].filter(Boolean).join(" · ");
@@ -85,7 +87,7 @@ function ItemSearch({ items, onPick, autoFocus, inputRef }: { items: PriceItem[]
 }
 
 // ---- עורך שורות מהמחירון (משותף ליומנים ולהצעות מחיר) ----
-export function PricedLinesEditor({ lines, setLines, items, freeLabor }: { freeLabor?: boolean; lines: PricedLine[]; setLines: (fn: (ls: PricedLine[]) => PricedLine[]) => void; items: PriceItem[] }) {
+export function PricedLinesEditor({ lines, setLines, items, freeLabor, allowFree }: { freeLabor?: boolean; allowFree?: boolean; lines: PricedLine[]; setLines: (fn: (ls: PricedLine[]) => PricedLine[]) => void; items: PriceItem[] }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [searchKey, setSearchKey] = useState(0);
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -97,9 +99,35 @@ export function PricedLinesEditor({ lines, setLines, items, freeLabor }: { freeL
     setLines(ls => [...ls, { key: k, price_item_id: i.id, code: i.code, description: i.description, unit: i.unit, qty: 1, base_price: Number(i.price), line_pct: 0 }]);
     setSearchKey(n => n + 1); // שורת חיפוש חדשה; הפוקוס עובר לכמות של הסעיף שנוסף
   }
+  function addFree() {
+    const k = newKey();
+    setFocusKey(k);
+    setLines(ls => [...ls, { key: k, price_item_id: null, code: null, description: "", unit: null, qty: 1, base_price: 0, line_pct: 0 }]);
+  }
   return (
     <>
-            {lines.map((l, idx) => (
+            {lines.map((l, idx) => allowFree && isFreeLine(l) ? (
+              <div key={l.key} className="ngs-pz-line">
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <label style={{ display: "grid", gap: 4, flex: 1, minWidth: 0, fontSize: 13, color: "var(--muted)" }}>{idx + 1}. שורה חופשית
+                    <textarea className="input" rows={2} autoFocus={focusKey === l.key} value={l.description} placeholder="תיאור העבודה, למשל: קריאת שירות" onChange={e => edit(l.key, { description: e.target.value })} style={{ height: "auto", lineHeight: 1.4, resize: "vertical", color: "var(--text)" }} />
+                  </label>
+                  <button type="button" aria-label="הסר שורה" onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))} style={{ border: "none", background: "none", color: "var(--red)", fontSize: 22, cursor: "pointer", lineHeight: 1, padding: "0 4px" }}>×</button>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginTop: 6 }}>
+                  <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>מחיר ליח׳ ₪
+                    <input className="input" dir="ltr" type="number" inputMode="decimal" min="0" step="any" value={Number(l.base_price) === 0 ? "" : l.base_price} placeholder="ללא מחיר" onFocus={e => e.target.select()} onChange={e => edit(l.key, { base_price: e.target.value as any })} style={{ width: 100, height: 38 }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>כמות
+                    <input className="input" dir="ltr" type="number" inputMode="decimal" min="0" step="any" value={l.qty} onFocus={e => e.target.select()} onChange={e => edit(l.key, { qty: e.target.value as any })} style={{ width: 70, height: 38 }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>יחידה
+                    <input className="input" value={l.unit || ""} placeholder="שעה / יח׳" onChange={e => edit(l.key, { unit: e.target.value || null })} style={{ width: 84, height: 38 }} />
+                  </label>
+                  <div style={{ marginInlineStart: "auto", fontWeight: 800, fontSize: 15, paddingBottom: 9 }}>{Number(l.base_price) ? money(lineTotal(l)) : "ללא מחיר"}</div>
+                </div>
+              </div>
+            ) : (
               <div key={l.key} className="ngs-pz-line">
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                   {isOpenLine(l) || (freeLabor && isLaborLine(l)) ? (
@@ -132,8 +160,9 @@ export function PricedLinesEditor({ lines, setLines, items, freeLabor }: { freeL
             {/* שורת חיפוש פתוחה תמיד */}
             <div className="ngs-pz-line" style={{ borderStyle: "dashed", background: "var(--card)" }}>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>סעיף {lines.length + 1} · הקלד לחיפוש, Enter בוחר את הראשון</div>
-              <ItemSearch key={searchKey} items={items} onPick={addItem} autoFocus={lines.length === 0 && !freeLabor} inputRef={searchRef} />
+              <ItemSearch key={searchKey} items={items} onPick={addItem} autoFocus={lines.length === 0 && !freeLabor && !allowFree} inputRef={searchRef} />
             </div>
+            {allowFree && <button type="button" className="btn btn-outline" style={{ minHeight: 44 }} onClick={addFree}>+ שורה חופשית (לא מהמחירון)</button>}
     </>
   );
 }

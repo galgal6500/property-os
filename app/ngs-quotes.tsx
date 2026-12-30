@@ -3,17 +3,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { check, notify } from "./ngs-ui";
-import { loadPriceData, PricedLinesEditor, PRICING_CSS, VAT_PCT, lineTotal, unitFinal, money, r2, esc, type PriceList, type PriceItem, type PricedLine } from "./ngs-pricing";
+import { loadPriceData, PricedLinesEditor, PRICING_CSS, VAT_PCT, lineTotal, unitFinal, isFreeLine, money, r2, type PriceList, type PriceItem, type PricedLine } from "./ngs-pricing";
 
-const COMPANY = "נ.ג.ש מור הנדסה בע״מ";
+import { renderQuotePages, quotePdfFile } from "./ngs-quote-pdf";
+
 const fmtSerial = (n: any) => String(n ?? "").padStart(4, "0");
 const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const fmtDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString("he-IL") : "-");
 
 type Quote = {
-  id?: string; serial_number?: number; quote_date: string; client_name: string; site: string; subject: string;
+  id?: string; serial_number?: number; quote_date: string; client_name: string; contact?: string | null; site: string; subject: string;
   price_list_id: string | null; discount_pct: number; terms: string; created_by?: string;
 };
+
+// "סניף רמת גן", "רמת גן " ו"רמת  גן" הם אותו אתר
+const siteKey = (s: any) => String(s ?? "").trim().replace(/\s+/g, " ").replace(/^סניף[\s:]+/, "");
+const clientKey = (s: any) => String(s ?? "").trim().replace(/\s+/g, " ");
 
 export function quoteTotals(lines: { qty: number; base_price: number; line_pct: number }[], discountPct: number) {
   const sub = r2(lines.reduce((s, l) => s + lineTotal(l), 0));
@@ -33,12 +38,19 @@ export function QuotesTab({ supabase, clients, userName }: { supabase: any; clie
   const [quotes, setQuotes] = useState<any[] | null>(null);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Quote | null>(null);
+  const [view, setView] = useState<"clients" | "all">("clients");
+  const [branches, setBranches] = useState<{ client: string; site: string }[]>([]);
 
   async function load() {
     const r = await supabase.from("ngs_quotes").select("*, ngs_quote_lines(qty,base_price,line_pct)").order("serial_number", { ascending: false });
     if (r.error) { notify("שגיאה בטעינת הצעות: " + r.error.message, "error"); setQuotes([]); return; }
     setQuotes(r.data || []);
   }
+  useEffect(() => {
+    supabase.from("ngs_work_logs").select("project_name,branch").not("branch", "is", null).then((r: any) =>
+      setBranches((r.data || []).map((w: any) => ({ client: clientKey(w.project_name), site: siteKey(w.branch) }))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   async function newQuote() {
@@ -50,8 +62,43 @@ export function QuotesTab({ supabase, clients, userName }: { supabase: any; clie
     const all = quotes || [];
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return all;
-    return all.filter(x => { const hay = `${fmtSerial(x.serial_number)} ${x.client_name || ""} ${x.site || ""} ${x.subject || ""}`.toLowerCase(); return words.every(w => hay.includes(w)); });
+    return all.filter(x => { const hay = `${fmtSerial(x.serial_number)} ${x.client_name || ""} ${x.contact || ""} ${x.site || ""} ${x.subject || ""}`.toLowerCase(); return words.every(w => hay.includes(w)); });
   }, [quotes, q]);
+
+  const totalOf = (x: any) => quoteTotals((x.ngs_quote_lines || []).map((l: any) => ({ qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) })), Number(x.discount_pct)).total;
+
+  // תיוק: לקוח ← סניף/אתר ← הצעות
+  const folders = useMemo(() => {
+    const m = new Map<string, Map<string, any[]>>();
+    for (const x of quotes || []) {
+      const c = clientKey(x.client_name) || "ללא לקוח", st = siteKey(x.site) || "כללי";
+      if (!m.has(c)) m.set(c, new Map());
+      const sites = m.get(c)!;
+      sites.set(st, [...(sites.get(st) || []), x]);
+    }
+    const he = (a: [string, any], b: [string, any]) => a[0].localeCompare(b[0], "he");
+    return Array.from(m.entries()).sort(he).map(([client, sites]) => ({ client, sites: Array.from(sites.entries()).sort(he), count: Array.from(sites.values()).reduce((n, l) => n + l.length, 0) }));
+  }, [quotes]);
+
+  const siteOptions = useMemo(() => {
+    const m: Record<string, Set<string>> = {};
+    for (const b of [...branches, ...(quotes || []).map(x => ({ client: clientKey(x.client_name), site: siteKey(x.site) }))]) if (b.client && b.site) (m[b.client] ||= new Set()).add(b.site);
+    return m;
+  }, [branches, quotes]);
+
+  const row = (x: any) => (
+    <button key={x.id} type="button" className="ngs-q-row" onClick={() => setEditing({ ...x, site: x.site || "", subject: x.subject || "", client_name: x.client_name || "", terms: x.terms || "", discount_pct: Number(x.discount_pct) })}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <b>#{fmtSerial(x.serial_number)} · {x.client_name || "ללא לקוח"}</b>
+        <b style={{ whiteSpace: "nowrap" }}>{money(totalOf(x))}</b>
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, color: "var(--muted)" }}>
+        <span className="ngs-clamp1">{[x.subject, x.site].filter(Boolean).join(" · ") || "-"}</span>
+        <span style={{ whiteSpace: "nowrap" }}>{fmtDate(x.quote_date)} · {(x.ngs_quote_lines || []).length} סעיפים</span>
+      </div>
+    </button>
+  );
+  const byClient = view === "clients" && !q.trim();
 
   return (
     <div className="card" style={{ padding: 16 }}>
@@ -60,40 +107,42 @@ export function QuotesTab({ supabase, clients, userName }: { supabase: any; clie
         <div style={{ fontWeight: 800, fontSize: 18 }}>הצעות מחיר</div>
         <button className="btn btn-primary" style={{ minHeight: 44 }} onClick={newQuote}>+ הצעה חדשה</button>
       </div>
-      <input className="input" value={q} onChange={e => setQ(e.target.value)} placeholder="חיפוש לפי לקוח, נושא או מספר הצעה" />
+      <input className="input" value={q} onChange={e => setQ(e.target.value)} placeholder="חיפוש לפי לקוח, סניף, נושא או מספר הצעה" />
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button type="button" className={`btn ${view === "clients" ? "btn-primary" : "btn-outline"}`} style={{ flex: 1, minHeight: 40 }} onClick={() => setView("clients")}>לפי לקוחות</button>
+        <button type="button" className={`btn ${view === "all" ? "btn-primary" : "btn-outline"}`} style={{ flex: 1, minHeight: 40 }} onClick={() => setView("all")}>כל ההצעות</button>
+      </div>
       {!quotes ? <div style={{ padding: 16, color: "var(--muted)" }}>טוען...</div>
         : shown.length === 0 ? <div style={{ padding: 24, textAlign: "center", color: "var(--muted)" }}>{quotes.length ? "לא נמצאו הצעות" : "אין עדיין הצעות מחיר"}</div>
         : <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
-            {shown.map(x => {
-              const t = quoteTotals((x.ngs_quote_lines || []).map((l: any) => ({ qty: Number(l.qty), base_price: Number(l.base_price), line_pct: Number(l.line_pct) })), Number(x.discount_pct));
-              return (
-                <button key={x.id} type="button" className="ngs-q-row" onClick={() => setEditing({ ...x, site: x.site || "", subject: x.subject || "", client_name: x.client_name || "", terms: x.terms || "", discount_pct: Number(x.discount_pct) })}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                    <b>#{fmtSerial(x.serial_number)} · {x.client_name || "ללא לקוח"}</b>
-                    <b style={{ whiteSpace: "nowrap" }}>{money(t.total)}</b>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, color: "var(--muted)" }}>
-                    <span className="ngs-clamp1">{[x.subject, x.site].filter(Boolean).join(" · ") || "-"}</span>
-                    <span style={{ whiteSpace: "nowrap" }}>{fmtDate(x.quote_date)} · {(x.ngs_quote_lines || []).length} סעיפים</span>
-                  </div>
-                </button>
-              );
-            })}
+            {!byClient ? shown.map(row) : folders.map(f => (
+              <details key={f.client} className="ngs-q-folder">
+                <summary><b>{f.client}</b><span>{f.count}</span></summary>
+                {f.sites.map(([st, list]) => (
+                  <details key={st} className="ngs-q-folder ngs-q-site" open={f.sites.length === 1 || undefined}>
+                    <summary><b>{st}</b><span>{list.length}</span></summary>
+                    <div style={{ display: "grid", gap: 6, padding: "0 8px 8px" }}>{list.map(row)}</div>
+                  </details>
+                ))}
+              </details>
+            ))}
           </div>}
-      {editing && <QuoteEditor supabase={supabase} initial={editing} clients={clients} userName={userName} onClose={() => setEditing(null)} onSaved={load} />}
+      {editing && <QuoteEditor supabase={supabase} initial={editing} clients={clients} siteOptions={siteOptions} userName={userName} onClose={() => setEditing(null)} onSaved={load} />}
     </div>
   );
 }
 
 // ---- עורך הצעת מחיר (מסך מלא) ----
-function QuoteEditor({ supabase, initial, clients, userName, onClose, onSaved }: {
-  supabase: any; initial: Quote; clients: any[]; userName: string; onClose: () => void; onSaved: () => void;
+function QuoteEditor({ supabase, initial, clients, siteOptions, userName, onClose, onSaved }: {
+  supabase: any; initial: Quote; clients: any[]; siteOptions: Record<string, Set<string>>; userName: string; onClose: () => void; onSaved: () => void;
 }) {
   const [quote, setQuote] = useState<Quote>(initial);
   const [data, setData] = useState<{ lists: PriceList[]; items: PriceItem[] } | null>(null);
   const [lines, setLines] = useState<PricedLine[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pdf, setPdf] = useState<{ file: File; images: string[] } | null>(null);
+  const [making, setMaking] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(false);
   const clientNames = clients.map(c => c.name);
   const [otherClient, setOtherClient] = useState(!!initial.client_name && !clientNames.includes(initial.client_name));
@@ -133,9 +182,12 @@ function QuoteEditor({ supabase, initial, clients, userName, onClose, onSaved }:
 
   async function save(): Promise<Quote | null> {
     (document.activeElement as HTMLElement | null)?.blur?.();
+    if (lines.some(l => isFreeLine(l) && !l.description.trim())) { notify("יש שורה חופשית בלי תיאור", "error"); return null; }
     setSaving(true);
     try {
+      const contact = (quote.contact || "").trim();
       const row = {
+        ...(contact || initial.contact ? { contact: contact || null } : {}),
         quote_date: quote.quote_date || todayISO(), client_name: quote.client_name.trim() || null, site: quote.site.trim() || null, subject: quote.subject.trim() || null,
         price_list_id: quote.price_list_id, discount_pct: Number(quote.discount_pct) || 0, terms: quote.terms, updated_at: new Date().toISOString(),
       };
@@ -165,14 +217,24 @@ function QuoteEditor({ supabase, initial, clients, userName, onClose, onSaved }:
     } finally { setSaving(false); }
   }
 
-  async function saveAndPrint() {
+  async function saveAndPdf() {
     if (!lines.length) return notify("עוד לא נבחרו סעיפים", "error");
-    const win = window.open("", "_blank"); // נפתח מיד כדי שהדפדפן לא יחסום
-    if (!win) return notify("הדפדפן חסם את חלון ההדפסה", "error");
-    win.document.write(`<html dir="rtl"><head><title>טוען...</title></head><body style="font-family:Arial">טוען...</body></html>`);
     const saved = dirty || !quote.id ? await save() : quote;
-    if (!saved) { win.close(); return; }
-    writeQuoteHtml(win, saved, lines, clients.find(c => c.name === saved.client_name));
+    if (!saved) return;
+    setMaking(true);
+    try {
+      const serial = fmtSerial(saved.serial_number);
+      const tt = quoteTotals(lines, saved.discount_pct);
+      const pages = await renderQuotePages({
+        serial, date: fmtDate(saved.quote_date), client: saved.client_name, contact: saved.contact || "", site: saved.site,
+        address: clients.find(c => c.name === saved.client_name)?.address || "", subject: saved.subject,
+        lines: lines.map(l => ({ code: l.code, description: l.description, unit: l.unit, qty: Number(l.qty) || 0, price: unitFinal(l), total: lineTotal(l), noPrice: isFreeLine(l) && !Number(l.base_price) })),
+        ...tt, discPct: Number(saved.discount_pct) || 0, vatPct: VAT_PCT, terms: saved.terms,
+      });
+      const file = await quotePdfFile(pages, `הצעת מחיר ${serial}${saved.client_name ? " - " + saved.client_name.trim() : ""}`);
+      setPdf({ file, images: pages.map(p => p.toDataURL("image/jpeg", 0.8)) });
+    } catch (e: any) { notify("שגיאה בהפקת ה-PDF: " + (e?.message || ""), "error"); }
+    finally { setMaking(false); }
   }
 
   async function remove() {
@@ -237,13 +299,16 @@ function QuoteEditor({ supabase, initial, clients, userName, onClose, onSaved }:
               )}
             </label>
             <label>תאריך<input className="input" type="date" value={quote.quote_date} onChange={e => set({ quote_date: e.target.value })} /></label>
-            <label>סניף / אתר<input className="input" value={quote.site} onChange={e => set({ site: e.target.value })} placeholder="למשל: סניף הרצליה" /></label>
+            <label>לידי (איש קשר)<input className="input" value={quote.contact || ""} onChange={e => set({ contact: e.target.value })} placeholder="לא חובה" /></label>
+            <label>סניף / אתר<input className="input" list="ngs-q-sites" value={quote.site} onChange={e => set({ site: e.target.value })} placeholder="למשל: סניף הרצליה" /></label>
             <label>הנדון<input className="input" value={quote.subject} onChange={e => set({ subject: e.target.value })} placeholder="למשל: צביעת סניף והחלפת שקעים" /></label>
           </div>
 
+          <datalist id="ngs-q-sites">{Array.from(siteOptions[clientKey(quote.client_name)] || []).sort((a, b) => a.localeCompare(b, "he")).map(n => <option key={n} value={n} />)}</datalist>
+
           <div style={{ fontWeight: 800, fontSize: 14, marginTop: 4 }}>סעיפים{lines.length > 0 && <span style={{ fontWeight: 400, color: "var(--muted)", fontSize: 13 }}> · {lines.length}</span>}</div>
           {data && data.lists.length === 0 && <div style={{ color: "var(--red)", fontSize: 13 }}>אין עדיין מחירון במערכת.</div>}
-          {data ? <PricedLinesEditor lines={lines} setLines={setLinesDirty} items={listItems} /> : <div style={{ color: "var(--muted)", fontSize: 13 }}>טוען מחירון...</div>}
+          {data ? <PricedLinesEditor allowFree lines={lines} setLines={setLinesDirty} items={listItems} /> : <div style={{ color: "var(--muted)", fontSize: 13 }}>טוען מחירון...</div>}
 
           {/* הנחה כללית, סיכום ותנאים */}
           <div className="ngs-pz-line" style={{ display: "grid", gap: 10 }}>
@@ -274,67 +339,54 @@ function QuoteEditor({ supabase, initial, clients, userName, onClose, onSaved }:
         </button>
         <div style={{ display: "flex", gap: 8, flex: "1 1 260px" }}>
           <button type="button" className="btn btn-outline" style={{ flex: 1, minHeight: 48 }} disabled={saving} onPointerDown={e => e.preventDefault()} onClick={() => save()}>{saving ? "שומר..." : dirty || !quote.id ? "שמור" : "נשמר ✓"}</button>
-          <button type="button" className="btn btn-primary" style={{ flex: 1, minHeight: 48 }} disabled={saving} onPointerDown={e => e.preventDefault()} onClick={saveAndPrint}>הדפסה / PDF</button>
+          <button type="button" className="btn btn-primary" style={{ flex: 1, minHeight: 48 }} disabled={saving || making} onPointerDown={e => e.preventDefault()} onClick={saveAndPdf}>{making ? "מכין PDF..." : "הפק PDF"}</button>
         </div>
       </div>
+      {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
     </div>,
     document.body
   );
 }
 
-// ---- הדפסת הצעת מחיר (מחיר יחידה כולל את התוספת השקטה; ההנחה הכללית מוצגת) ----
-function writeQuoteHtml(win: Window, q: Quote, lines: PricedLine[], client: any) {
-  const t = quoteTotals(lines, q.discount_pct);
-  const logo = `${window.location.origin}/ngs-logo.png`;
-  const serial = fmtSerial(q.serial_number);
-  let h = `<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>הצעת מחיר ${serial}${q.client_name ? " - " + esc(q.client_name) : ""}</title><style>
-    @page{size:A4;margin:14mm 12mm}
-    *{box-sizing:border-box}body{font-family:Arial,"Segoe UI",sans-serif;margin:0;padding:24px;direction:rtl;color:#1e293b;font-size:13px}
-    .page{max-width:800px;margin:0 auto}
-    .top{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid #1e3a8a;padding-bottom:12px}
-    .brand{display:flex;align-items:center;gap:14px}.brand img{height:78px}.brand .name{font-size:20px;font-weight:800;color:#1e3a8a}
-    .meta{text-align:left;font-size:13px;line-height:1.7}.meta .title{font-size:22px;font-weight:800;color:#1e3a8a}
-    .to{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px;margin:16px 0 6px;font-size:14px;line-height:1.6}
-    .subject{font-size:15px;font-weight:700;margin:8px 0 12px}
-    table{width:100%;border-collapse:collapse;font-size:12.5px}th{background:#1e3a8a;color:#fff;font-weight:700}
-    td,th{border:1px solid #cbd5e1;padding:7px 8px;text-align:right;vertical-align:top}tbody tr:nth-child(even) td{background:#f8fafc}
-    .num{white-space:nowrap;text-align:left;direction:ltr}.code{white-space:nowrap;direction:ltr;text-align:right;color:#475569}
-    .totals{margin-top:10px;margin-right:auto;width:300px;border-collapse:collapse}.totals td{border:none;border-bottom:1px solid #e2e8f0;padding:6px 8px;background:none!important}
-    .totals .grand td{font-size:15px;font-weight:800;border-top:2px solid #1e3a8a;border-bottom:none;color:#1e3a8a}.totals .disc td{color:#b91c1c}
-    .terms{margin-top:22px;white-space:pre-wrap;line-height:1.7;font-size:12.5px;border-top:1px solid #e2e8f0;padding-top:10px}
-    .sign{display:flex;justify-content:space-between;gap:30px;margin-top:40px;font-size:13px}.sign div{flex:1}.line{border-bottom:1px solid #64748b;height:28px;margin-top:6px}
-    .bar{position:sticky;top:0;background:#fff;padding:8px 0 12px;text-align:center}.bar button{font-size:16px;padding:10px 22px;border-radius:10px;border:none;background:#1e3a8a;color:#fff;cursor:pointer}
-    thead{display:table-header-group}tr{page-break-inside:avoid}
-    @media print{body{padding:0}.bar{display:none}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-    @media (max-width:600px){body{padding:12px}.top{flex-direction:column;align-items:flex-start}.meta{text-align:right}.to{grid-template-columns:1fr}.totals{width:100%}}
-  </style></head><body><div class="page">`;
-  h += `<div class="bar"><button onclick="window.print()">הדפסה / שמירה כ-PDF</button></div>`;
-  h += `<div class="top"><div class="brand"><img src="${logo}" alt=""/><div class="name">${COMPANY}</div></div>`;
-  h += `<div class="meta"><div class="title">הצעת מחיר</div><div>מס׳ ${serial}</div><div>תאריך: ${esc(fmtDate(q.quote_date))}</div></div></div>`;
-  h += `<div class="to"><div><b>לכבוד:</b> ${esc(q.client_name || "-")}</div>`;
-  if (q.site) h += `<div><b>סניף / אתר:</b> ${esc(q.site)}</div>`;
-  if (client?.address) h += `<div><b>כתובת:</b> ${esc(client.address)}</div>`;
-  if (client?.phone) h += `<div><b>טלפון:</b> ${esc(client.phone)}</div>`;
-  h += `</div>`;
-  if (q.subject) h += `<div class="subject">הנדון: ${esc(q.subject)}</div>`;
-  h += `<table><thead><tr><th style="width:28px">#</th><th style="width:80px">סעיף</th><th>תיאור</th><th style="width:50px">יח׳</th><th style="width:55px">כמות</th><th style="width:85px">מחיר יח׳</th><th style="width:95px">סה״כ</th></tr></thead><tbody>`;
-  lines.forEach((l, i) => {
-    h += `<tr><td>${i + 1}</td><td class="code">${esc(l.code)}</td><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="num">${Number(l.qty)}</td><td class="num">${money(unitFinal(l))}</td><td class="num">${money(lineTotal(l))}</td></tr>`;
-  });
-  h += `</tbody></table><table class="totals"><tbody>`;
-  h += `<tr><td>סה״כ</td><td class="num">${money(t.sub)}</td></tr>`;
-  if (t.disc > 0) h += `<tr class="disc"><td>הנחה ${Number(q.discount_pct)}%</td><td class="num">-${money(t.disc)}</td></tr><tr><td>סה״כ אחרי הנחה</td><td class="num">${money(t.net)}</td></tr>`;
-  h += `<tr><td>מע״מ ${VAT_PCT}%</td><td class="num">${money(t.vat)}</td></tr>`;
-  h += `<tr class="grand"><td>סה״כ לתשלום כולל מע״מ</td><td class="num">${money(t.total)}</td></tr></tbody></table>`;
-  if (q.terms?.trim()) h += `<div class="terms"><b>הערות ותנאים:</b>\n${esc(q.terms.trim())}</div>`;
-  h += `<div class="sign"><div>בכבוד רב,<br/><b>${COMPANY}</b></div><div>אישור הלקוח (שם, חתימה ותאריך):<div class="line"></div></div></div>`;
-  h += `</div></body></html>`;
-  win.document.open(); win.document.write(h); win.document.close();
+// ---- תצוגת ה-PDF המוכן: שיתוף (וואטסאפ / מייל), הורדה או פתיחה להדפסה ----
+function PdfPreview({ file, images, onClose }: { file: File; images: string[]; onClose: () => void }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => { const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u); }, [file]);
+  const canShare = typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [file] });
+  async function share() {
+    try { await navigator.share({ files: [file], title: file.name }); }
+    catch (e: any) { if (e?.name !== "AbortError") notify("השיתוף נכשל, נסה הורדה", "error"); }
+  }
+  return (
+    <div className="ngs-q-pdf" role="dialog" aria-label="הצעת מחיר מוכנה">
+      <div className="ngs-pz-head">
+        <button type="button" className="btn btn-outline" style={{ minHeight: 40 }} onClick={onClose}>✕ חזרה</button>
+        <div className="ngs-clamp1" style={{ fontWeight: 800, fontSize: 14, flex: 1, textAlign: "center" }}>{file.name}</div>
+      </div>
+      <div className="ngs-q-pages">{images.map((src, i) => <img key={i} src={src} alt={`עמוד ${i + 1}`} />)}</div>
+      <div className="ngs-pz-foot" style={{ flexWrap: "nowrap" }}>
+        {canShare && <button type="button" className="btn btn-primary" style={{ flex: 1, minHeight: 48 }} onClick={share}>שתף</button>}
+        <a className={`btn ${canShare ? "btn-outline" : "btn-primary"} ngs-q-a`} href={url} download={file.name}>הורדה</a>
+        <a className="btn btn-outline ngs-q-a" href={url} target="_blank" rel="noopener">פתח להדפסה</a>
+      </div>
+    </div>
+  );
 }
 
 const QUOTES_CSS = (
   <style>{`
     .ngs-q-row{display:grid;gap:4px;width:100%;text-align:right;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--text);cursor:pointer;font-size:14px}
+    .ngs-q-folder{border:1px solid var(--line);border-radius:12px;background:var(--card)}
+    .ngs-q-folder>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;cursor:pointer;list-style:none;min-height:46px}
+    .ngs-q-folder>summary::-webkit-details-marker{display:none}
+    .ngs-q-folder>summary b::before{content:"◂";display:inline-block;margin-inline-end:8px;color:var(--muted)}
+    .ngs-q-folder[open]>summary b::before{content:"▾"}
+    .ngs-q-folder>summary span{background:var(--tint-blue);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700}
+    .ngs-q-site{margin:0 10px 8px;background:var(--surface-2)}.ngs-q-site>summary{padding:9px 12px;font-size:14px}
+    .ngs-q-pdf{position:absolute;inset:0;z-index:5;background:var(--bg,#F5F7FA);display:flex;flex-direction:column}
+    .ngs-q-pages{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;gap:12px;justify-items:center;align-content:start}
+    .ngs-q-pages img{width:100%;max-width:720px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18)}
+    .ngs-q-a{flex:1;min-height:48px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
     .ngs-q-body{display:flex !important;flex-direction:column}
     .ngs-q-items{flex:1;min-height:0;width:100%;max-width:900px;margin:0 auto}
     .ngs-q-details{display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--card)}
