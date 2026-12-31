@@ -23,7 +23,7 @@ export const esc = (s: any) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "
 export const isHeaderLine = (l: any) => !l.price_item_id && !l.code && !l.unit && Number(l.qty) === 0 && Number(l.base_price) === 0;
 // סעיפי שעות עבודה של בעלי מקצוע (פרק 99.02): המלל ניתן לעריכה, המחיר מהמחירון
 const isLaborLine = (l: { code: string | null }) => !!l.code && l.code.startsWith("99.02.");
-// סעיף "כללי" (99.09.002): מלל פתוח וגם מחיר פתוח, קומפלט – בלי כמות
+// סעיף "כללי" (99.09.002): מלל פתוח, מחיר פתוח ליחידה וכמות יחידות
 const isOpenLine = (l: { code: string | null }) => l.code === "99.09.002";
 const defaultHeader = (w: any) => {
   const branch = String(w.branch || "").trim();
@@ -113,17 +113,18 @@ export function PricedLinesEditor({ lines, setLines, items, freeLabor }: { freeL
                   <button type="button" aria-label="הסר שורה" onClick={() => { setLines(ls => ls.filter(x => x.key !== l.key)); }} style={{ border: "none", background: "none", color: "var(--red)", fontSize: 22, cursor: "pointer", lineHeight: 1, padding: "0 4px" }}>×</button>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginTop: 6 }}>
-                  {isOpenLine(l) ? <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>מחיר קומפלט ₪
+                  {isOpenLine(l) && <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>מחיר ליחידה ₪
                     <input className="input" dir="ltr" type="number" inputMode="decimal" min="0" step="any" enterKeyHint="next" autoFocus={focusKey === l.key} value={Number(l.base_price) === 0 ? "" : l.base_price} placeholder="הקלד מחיר" onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setFocusKey(null); searchRef.current?.focus(); } }} onChange={e => edit(l.key, { base_price: e.target.value as any })} style={{ width: 120, height: 38, borderColor: Number(l.base_price) > 0 ? undefined : "var(--red)" }} />
-                  </label> : <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>כמות ({l.unit || "יח׳"})
-                    <input className="input" dir="ltr" type="number" inputMode="decimal" min="0" step="any" enterKeyHint="next" autoFocus={focusKey === l.key} value={l.qty} onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setFocusKey(null); searchRef.current?.focus(); } }} onChange={e => edit(l.key, { qty: e.target.value as any })} style={{ width: 76, height: 38 }} />
                   </label>}
+                  <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>כמות ({isOpenLine(l) ? "יח׳" : l.unit || "יח׳"})
+                    <input className="input" dir="ltr" type="number" inputMode="decimal" min="0" step="any" enterKeyHint="next" autoFocus={focusKey === l.key && !isOpenLine(l)} value={l.qty} onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setFocusKey(null); searchRef.current?.focus(); } }} onChange={e => edit(l.key, { qty: e.target.value as any })} style={{ width: 76, height: 38 }} />
+                  </label>
                   <label style={{ display: "grid", gap: 2, fontSize: 11, color: "var(--muted)" }}>% תוספת/הנחה
                     <input className="input" dir="ltr" type="number" inputMode="decimal" step="any" value={l.line_pct} onFocus={e => e.target.select()} onChange={e => edit(l.key, { line_pct: e.target.value as any })} style={{ width: 76, height: 38, color: Number(l.line_pct) < 0 ? "var(--red)" : Number(l.line_pct) > 0 ? "var(--green)" : undefined }} />
                   </label>
                   <div style={{ fontSize: 12, color: "var(--muted)", paddingBottom: 9 }}>
                     {Number(l.line_pct) !== 0 && <><span style={{ textDecoration: "line-through" }}>{money(Number(l.base_price))}</span>{" → "}</>}
-                    {isOpenLine(l) ? (Number(l.line_pct) !== 0 && money(unitFinal(l))) : <>{money(unitFinal(l))} ליח׳</>}
+                    {(!isOpenLine(l) || Number(l.line_pct) !== 0) && <>{money(unitFinal(l))} ליח׳</>}
                   </div>
                   <div style={{ marginInlineStart: "auto", fontWeight: 800, fontSize: 15, paddingBottom: 9 }}>{money(lineTotal(l))}</div>
                 </div>
